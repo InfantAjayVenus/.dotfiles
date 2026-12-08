@@ -57,6 +57,8 @@
             "title<.*mpv.*>": "\uf1c8",
             "class<.*freetube.*>": "\uf16a",
             "title<.*freetube.*>": "\uf16a",
+            "class<.*tmplayer.*>": "\uf001",
+            "title<.*tmplayer.*>": "\uf001",
             "class<.*music.*>": "\uf001",
             "title<.*music.*>": "\uf001",
             "class<.*disk usage.*>": "\uf200",
