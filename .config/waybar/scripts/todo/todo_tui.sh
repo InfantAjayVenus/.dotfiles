@@ -66,7 +66,11 @@ add_task_interactive() {
 delete_task_interactive() {
     local num="${1:-}"
     if [[ -z "$num" ]]; then
-        read -rp "Enter task number to delete: " num
+        read -rp "Enter task number to delete (or '-' for completed): " num
+    fi
+    if [[ "$num" == "-" ]]; then
+        delete_completed_tasks
+        return
     fi
     if ! [[ "$num" =~ ^[0-9]+$ ]] || [[ "$num" -eq 0 ]]; then echo "Invalid number."; sleep 1; return; fi
     if ! task_exists "$num"; then echo "Task number not found."; sleep 1; return; fi
@@ -244,10 +248,14 @@ read_main_action() {
             IFS= read -r remainder
             task_num="${remainder//[[:space:]]/}"
             if [[ -n "$task_num" && ! "$task_num" =~ ^[0-9]+$ ]]; then
-                echo "Invalid task number."
-                sleep 1
-                action=""
-                task_num=""
+                if [[ ( "$action" == "d" || "$action" == "D" ) && "$task_num" == "-" ]]; then
+                    :
+                else
+                    echo "Invalid task number."
+                    sleep 1
+                    action=""
+                    task_num=""
+                fi
             fi
             ;;
         *)
@@ -263,7 +271,7 @@ ensure_config_exists
 sort_tasks 
 while true; do
     display_tasks
-    echo "(a)dd | (e)dit[#] | (d)elete[#] | (t)oggle[#] | (s)ettings | (q)uit"
+    echo "(a)dd | (e)dit[#] | (d)elete[#|-] | (t)oggle[#] | (s)ettings | (q)uit"
     choice=""
     task_num=""
     read_main_action
@@ -281,7 +289,7 @@ while true; do
             fi
             ;;
         d|D)
-            if [[ -n "$task_num" && ! "$task_num" =~ ^[0-9]+$ ]]; then
+            if [[ -n "$task_num" && "$task_num" != "-" && ! "$task_num" =~ ^[0-9]+$ ]]; then
                 echo "Invalid task number."
                 sleep 1
             else
