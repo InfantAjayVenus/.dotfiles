@@ -246,6 +246,7 @@ hl.bind(mainMod .. " + h", hl.dsp.focus({ direction = "left" }))
 hl.bind(mainMod .. " + l", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + k", hl.dsp.focus({ direction = "up" }))
 hl.bind(mainMod .. " + j", hl.dsp.focus({ direction = "down" }))
+hl.bind(mainMod .. " + minus", hl.dsp.focus({ last = true }))
 
 hl.bind(mainMod .. " + CTRL + h", hl.dsp.window.move({ direction = "l" }))
 hl.bind(mainMod .. " + CTRL + l", hl.dsp.window.move({ direction = "r" }))
@@ -306,6 +307,8 @@ hl.bind(mainMod .. " + SHIFT + M", function()
 	end
 	hl.dispatch(hl.dsp.workspace.move({ workspace = w.id, monitor = "+1" }))
 end)
+
+hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-external-monitor.sh"))
 
 hl.bind(mainMod .. " + comma", hl.dsp.focus({ monitor = -1 }))
 hl.bind(mainMod .. " + period", hl.dsp.focus({ monitor = "+1" }))
