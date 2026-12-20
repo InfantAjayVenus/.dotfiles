@@ -57,7 +57,7 @@ middle_click)
 esac
 
 # --- Generate Waybar JSON Output ---
-raw_tasks=$("$CLI_SCRIPT" get-raw)
+raw_tasks=$("$CLI_SCRIPT" get-raw | grep -v '^-1|' || true)
 current_task_line=$(grep '^[^|]*|0|' <<< "$raw_tasks" | sort -n -t'|' -k1 | head -n 1)
 tooltip=""
 pending_count=$(grep -c '^[^|]*|0|' <<< "$raw_tasks" 2>/dev/null || echo 0)

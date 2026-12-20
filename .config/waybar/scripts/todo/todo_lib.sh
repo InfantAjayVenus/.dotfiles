@@ -5,7 +5,7 @@ TODO_DIR="$HOME/.config/waybar/scripts/todo"
 TASK_FILE="${TASKS_FILE_PATH:-$TODO_DIR/tasks.txt}"
 CONF_FILE="$TODO_DIR/todo.conf"
 TEMP_FILE=$(mktemp)
-trap 'rm -f "$TEMP_FILE"' EXIT
+trap 'rm --be-brave-skip-trash -f "$TEMP_FILE"' EXIT
 
 echo "TASK FILE PATH: $TASK_FILE"
 ensure_config_exists() {
@@ -31,13 +31,17 @@ update_config() {
 }
 
 sort_tasks() {
-  sort -t'|' -k2,2n -k1,1n "$TASK_FILE" -o "$TASK_FILE"
+  {
+    grep -v '^-1|' "$TASK_FILE" | sort -t'|' -k2,2n -k1,1n || true
+    grep '^-1|' "$TASK_FILE" || true
+  } >"$TEMP_FILE"
+  mv "$TEMP_FILE" "$TASK_FILE"
 }
 
 normalize_pending_priorities() {
   awk -F'|' '
     BEGIN { OFS="|"; pending_prio = 0 }
-    $2 == 0 { $1 = ++pending_prio }
+    $2 == 0 && $1 != -1 { $1 = ++pending_prio }
     { print $0 }
     ' "$TASK_FILE" >"$TEMP_FILE"
   mv "$TEMP_FILE" "$TASK_FILE"
@@ -63,10 +67,12 @@ add_task() {
         BEGIN { OFS="|" }
         {
             current_prio = $1
-            if (choice ~ /^[Yy]/) {
-                if (current_prio >= new_prio) { $1 = current_prio + 1 }
-            } else {
-                if (current_prio > new_prio) { $1 = current_prio + 1 }
+            if (current_prio != -1) {
+                if (choice ~ /^[Yy]/) {
+                    if (current_prio >= new_prio) { $1 = current_prio + 1 }
+                } else {
+                    if (current_prio > new_prio) { $1 = current_prio + 1 }
+                }
             }
             print $0
         }' "$TASK_FILE" >"$TEMP_FILE"
@@ -80,7 +86,8 @@ add_task() {
     cp "$TASK_FILE" "$TEMP_FILE"
     echo "$prio|0|$desc" >>"$TEMP_FILE"
   fi
-  sort -t'|' -k2,2n -k1,1n "$TEMP_FILE" -o "$TASK_FILE"
+  mv "$TEMP_FILE" "$TASK_FILE"
+  sort_tasks
 }
 
 delete_task() {
@@ -128,11 +135,13 @@ edit_task() {
     { print $0 }
     ' "$TASK_FILE" >"$TEMP_FILE"
 
-  sort -t'|' -k2,2n -k1,1n "$TEMP_FILE" -o "$TASK_FILE"
+  mv "$TEMP_FILE" "$TASK_FILE"
+  sort_tasks
 }
 
 delete_all_tasks() {
-  >"$TASK_FILE"
+  awk -F'|' '$1 == -1' "$TASK_FILE" >"$TEMP_FILE"
+  mv "$TEMP_FILE" "$TASK_FILE"
 }
 
 delete_completed_tasks() {
@@ -142,7 +151,7 @@ delete_completed_tasks() {
 
 get_highest_priority_task_index() {
   local idx
-  idx=$(awk -F'|' '$2 == 0 {print NR; exit}' "$TASK_FILE")
+  idx=$(awk -F'|' '$2 == 0 && $1 != -1 {print NR; exit}' "$TASK_FILE")
   if [[ -n "$idx" ]]; then
     echo "$idx"
   else
@@ -172,7 +181,7 @@ task_exists() {
 
 get_next_priority() {
   local last_incomplete_prio
-  last_incomplete_prio=$(awk -F'|' '$2 == 0 {prio=$1} END {print prio}' "$TASK_FILE")
+  last_incomplete_prio=$(awk -F'|' '$2 == 0 && $1 != -1 {prio=$1} END {print prio}' "$TASK_FILE")
   if [[ -z "$last_incomplete_prio" ]]; then
     echo 1
   else
@@ -188,4 +197,114 @@ has_priority_conflict() {
 get_conflict_line() {
   local prio="$1"
   grep "^${prio}|" "$TASK_FILE"
+}
+
+get_active_tasks() {
+  if [[ -f "$TASK_FILE" ]]; then
+    awk -F'|' '$1 != -1' "$TASK_FILE"
+  fi
+}
+
+get_later_tasks() {
+  if [[ -f "$TASK_FILE" ]]; then
+    awk -F'|' '$1 == -1' "$TASK_FILE"
+  fi
+}
+
+count_active_tasks() {
+  if [[ -f "$TASK_FILE" ]]; then
+    awk -F'|' '$1 != -1 {c++} END {print c+0}' "$TASK_FILE"
+  else
+    echo 0
+  fi
+}
+
+count_later_tasks() {
+  if [[ -f "$TASK_FILE" ]]; then
+    awk -F'|' '$1 == -1 {c++} END {print c+0}' "$TASK_FILE"
+  else
+    echo 0
+  fi
+}
+
+parse_number_selection() {
+  local input="$1"
+  local max_num="$2"
+  local token start end i
+  local -a result=()
+  local -A seen=()
+
+  input="$(echo "$input" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  [[ -z "$input" ]] && return 1
+  (( max_num < 1 )) && return 1
+
+  for token in $input; do
+    if [[ "$token" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+      start="${BASH_REMATCH[1]}"
+      end="${BASH_REMATCH[2]}"
+      if (( start < 1 || end < 1 || start > end || end > max_num )); then
+        return 1
+      fi
+      for (( i = start; i <= end; i++ )); do
+        if [[ -z "${seen[$i]:-}" ]]; then
+          seen[$i]=1
+          result+=("$i")
+        fi
+      done
+    elif [[ "$token" =~ ^[0-9]+$ ]]; then
+      if (( token < 1 || token > max_num )); then
+        return 1
+      fi
+      if [[ -z "${seen[$token]:-}" ]]; then
+        seen[$token]=1
+        result+=("$token")
+      fi
+    else
+      return 1
+    fi
+  done
+
+  [[ "${#result[@]}" -eq 0 ]] && return 1
+  printf "%s\n" "${result[@]}"
+}
+
+mark_tasks_later() {
+  [[ "$#" -eq 0 ]] && return 1
+  local line_nums="$*"
+
+  awk -F'|' -v nums="$line_nums" '
+    BEGIN {
+      OFS="|"
+      n = split(nums, arr, " ")
+      for (i = 1; i <= n; i++) target[arr[i]] = 1
+    }
+    NR in target { $1 = -1; $2 = 0 }
+    { print $0 }
+  ' "$TASK_FILE" >"$TEMP_FILE"
+  mv "$TEMP_FILE" "$TASK_FILE"
+  normalize_pending_priorities
+}
+
+restore_tasks_from_later() {
+  [[ "$#" -eq 0 ]] && return 1
+  local line_nums="$*"
+  local next_prio
+  next_prio=$(get_next_priority)
+
+  awk -F'|' -v nums="$line_nums" -v start_prio="$next_prio" '
+    BEGIN {
+      OFS="|"
+      n = split(nums, arr, " ")
+      for (i = 1; i <= n; i++) {
+        prio_map[arr[i]] = start_prio + i - 1
+      }
+    }
+    NR in prio_map && $1 == -1 {
+      $1 = prio_map[NR]
+      $2 = 0
+    }
+    { print $0 }
+  ' "$TASK_FILE" >"$TEMP_FILE"
+  mv "$TEMP_FILE" "$TASK_FILE"
+  normalize_pending_priorities
 }

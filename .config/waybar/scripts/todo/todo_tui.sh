@@ -22,10 +22,12 @@ fi
 display_tasks() {
     clear
     echo "--- Your Todo List ---"
-    if is_task_file_empty; then
+    local active_count
+    active_count=$(count_active_tasks)
+    if (( active_count == 0 )); then
         echo "No tasks yet!"
     else
-        get_raw_tasks | awk -F'|' '{
+        get_active_tasks | awk -F'|' '{
             if ($2 == 1) {
                 printf "\033[90m%d. [✔] %s (Prio: %d)\033[0m\n", NR, $3, $1
             } else {
@@ -34,6 +36,21 @@ display_tasks() {
         }'
     fi
     echo "----------------------"
+}
+
+display_later_tasks() {
+    clear
+    echo "--- Tasks Marked for Later ---"
+    local later_count
+    later_count=$(count_later_tasks)
+    if (( later_count == 0 )); then
+        echo "No tasks marked for later!"
+    else
+        get_later_tasks | awk -F'|' '{
+            printf "%d. [ ] %s\n", NR, $3
+        }'
+    fi
+    echo "------------------------------"
 }
 
 # --- Interactive Wrappers & Interactivity Functions ---
@@ -73,7 +90,9 @@ delete_task_interactive() {
         return
     fi
     if ! [[ "$num" =~ ^[0-9]+$ ]] || [[ "$num" -eq 0 ]]; then echo "Invalid number."; sleep 1; return; fi
-    if ! task_exists "$num"; then echo "Task number not found."; sleep 1; return; fi
+    local active_count
+    active_count=$(count_active_tasks)
+    if (( num > active_count )); then echo "Task number not found."; sleep 1; return; fi
     delete_task "$num"
 }
 
@@ -83,7 +102,9 @@ toggle_status_interactive() {
         read -rp "Enter task number to toggle complete/pending: " num
     fi
     if ! [[ "$num" =~ ^[0-9]+$ ]] || [[ "$num" -eq 0 ]]; then echo "Invalid number."; sleep 1; return; fi
-    if ! task_exists "$num"; then echo "Task number not found."; sleep 1; return; fi
+    local active_count
+    active_count=$(count_active_tasks)
+    if (( num > active_count )); then echo "Task number not found."; sleep 1; return; fi
     toggle_status "$num"
 }
 
@@ -93,6 +114,9 @@ edit_task_interactive() {
         read -rp "Enter task number to edit: " num
     fi
     if ! [[ "$num" =~ ^[0-9]+$ ]] || [[ "$num" -eq 0 ]]; then echo "Invalid number."; sleep 1; return; fi
+    local active_count
+    active_count=$(count_active_tasks)
+    if (( num > active_count )); then echo "Task number not found."; sleep 1; return; fi
 
     local line_to_edit
     line_to_edit=$(get_task_line "$num")
@@ -236,6 +260,172 @@ settings_menu() {
     done
 }
 
+read_later_action() {
+    local action remainder
+
+    printf "Choose an option: "
+    IFS= read -rsn1 action
+
+    case "$action" in
+        l|L)
+            printf "%s" "$action"
+            IFS= read -r remainder
+            task_num="$(echo "$remainder" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            ;;
+        e|E|d|D)
+            printf "%s" "$action"
+            IFS= read -r remainder
+            task_num="${remainder//[[:space:]]/}"
+            if [[ -n "$task_num" && ! "$task_num" =~ ^[0-9]+$ ]]; then
+                echo "Invalid task number."
+                sleep 1
+                action=""
+                task_num=""
+            fi
+            ;;
+        *)
+            echo
+            ;;
+    esac
+
+    choice="$action"
+}
+
+restore_later_interactive() {
+    local sel="${1:-}"
+    local later_count active_count
+    later_count=$(count_later_tasks)
+    if (( later_count == 0 )); then
+        echo "No tasks marked for later."
+        sleep 1
+        return
+    fi
+
+    if [[ -z "$sel" ]]; then
+        read -rp "Enter task number(s) to move back (e.g. 2, 1 2 3, 1-3): " sel
+    fi
+
+    local parsed
+    if ! parsed=$(parse_number_selection "$sel" "$later_count"); then
+        echo "Invalid selection."
+        sleep 1
+        return
+    fi
+
+    active_count=$(count_active_tasks)
+    local -a file_lines=()
+    local n
+    while IFS= read -r n; do
+        [[ -n "$n" ]] && file_lines+=("$((active_count + n))")
+    done <<< "$parsed"
+
+    restore_tasks_from_later "${file_lines[@]}"
+}
+
+edit_later_interactive() {
+    local num="${1:-}"
+    local later_count active_count
+    later_count=$(count_later_tasks)
+    if [[ -z "$num" ]]; then
+        read -rp "Enter task number to edit: " num
+    fi
+    if ! [[ "$num" =~ ^[0-9]+$ ]] || (( num < 1 || num > later_count )); then
+        echo "Invalid task number."
+        sleep 1
+        return
+    fi
+
+    active_count=$(count_active_tasks)
+    local file_line=$((active_count + num))
+    local line_to_edit current_desc display_desc creation_date=""
+    line_to_edit=$(get_task_line "$file_line")
+    current_desc=$(echo "$line_to_edit" | cut -d'|' -f3-)
+    display_desc="$current_desc"
+
+    if [[ "$current_desc" =~ @[A-Za-z]{3},[[:space:]][0-9]{1,2}-[A-Za-z]{3}-[0-9]{2} ]]; then
+        creation_date="${BASH_REMATCH[0]}"
+        display_desc="${current_desc% "$creation_date"}"
+        display_desc="${display_desc%"$creation_date"}"
+        display_desc=$(echo "$display_desc" | sed 's/[[:space:]]*$//')
+    fi
+
+    local new_desc
+    read -rp "Enter new description [$display_desc]: " new_desc
+    new_desc="${new_desc:-$display_desc}"
+    if [[ -z "$new_desc" ]]; then
+        echo "Description cannot be empty."
+        sleep 1
+        return
+    fi
+
+    edit_task "$file_line" "-1" "$new_desc" "0"
+}
+
+delete_later_interactive() {
+    local num="${1:-}"
+    local later_count active_count
+    later_count=$(count_later_tasks)
+    if [[ -z "$num" ]]; then
+        read -rp "Enter task number to delete: " num
+    fi
+    if ! [[ "$num" =~ ^[0-9]+$ ]] || (( num < 1 || num > later_count )); then
+        echo "Invalid task number."
+        sleep 1
+        return
+    fi
+
+    active_count=$(count_active_tasks)
+    delete_task "$((active_count + num))"
+}
+
+later_menu() {
+    while true; do
+        display_later_tasks
+        echo "(l)move back[sel] | (e)dit[#] | (d)elete[#] | (b)ack"
+        choice=""
+        task_num=""
+        read_later_action
+
+        case "$choice" in
+            l|L) restore_later_interactive "$task_num" ;;
+            e|E) edit_later_interactive "$task_num" ;;
+            d|D) delete_later_interactive "$task_num" ;;
+            b|B|q|Q) break ;;
+            *) echo "Invalid option." ; sleep 1 ;;
+        esac
+        sort_tasks
+    done
+}
+
+mark_later_interactive() {
+    local sel="${1:-}"
+    if [[ -z "$sel" ]]; then
+        read -rp "Enter task number(s) to mark for later (e.g. 2, 1 2 3, 1-3, or '-' to view): " sel
+    fi
+    sel="$(echo "$sel" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [[ "$sel" == "-" ]]; then
+        later_menu
+        return
+    fi
+
+    local active_count
+    active_count=$(count_active_tasks)
+    local parsed
+    if ! parsed=$(parse_number_selection "$sel" "$active_count"); then
+        echo "Invalid selection."
+        sleep 1
+        return
+    fi
+
+    local -a nums=()
+    local n
+    while IFS= read -r n; do
+        [[ -n "$n" ]] && nums+=("$n")
+    done <<< "$parsed"
+
+    mark_tasks_later "${nums[@]}"
+}
+
 read_main_action() {
     local action remainder
 
@@ -243,6 +433,11 @@ read_main_action() {
     IFS= read -rsn1 action
 
     case "$action" in
+        l|L)
+            printf "%s" "$action"
+            IFS= read -r remainder
+            task_num="$(echo "$remainder" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            ;;
         e|E|d|D|t|T)
             printf "%s" "$action"
             IFS= read -r remainder
@@ -271,7 +466,7 @@ ensure_config_exists
 sort_tasks 
 while true; do
     display_tasks
-    echo "(a)dd | (e)dit[#] | (d)elete[#|-] | (t)oggle[#] | (s)ettings | (q)uit"
+    echo "(a)dd | (e)dit[#] | (d)elete[#|-] | (t)oggle[#] | (l)ater[sel|-] | (s)ettings | (q)uit"
     choice=""
     task_num=""
     read_main_action
@@ -303,6 +498,9 @@ while true; do
             else
                 toggle_status_interactive "$task_num"
             fi
+            ;;
+        l|L)
+            mark_later_interactive "$task_num"
             ;;
         s|S)
             if [[ -n "$task_num" ]]; then

@@ -7,7 +7,7 @@ ensure_config_exists
 
 if [[ "$#" -eq 0 ]]; then
     echo "Error: No operation specified." >&2
-    echo "Available operations: add, delete, toggle, edit, delete-all, delete-completed, get-highest-priority" >&2
+    echo "Available operations: add, delete, toggle, edit, delete-all, delete-completed, later, unlater, get-highest-priority, get-raw" >&2
     exit 1
 fi
 
@@ -112,13 +112,51 @@ case "$1" in
         get_highest_priority_task_index
         exit 0
         ;;
+    later)
+        shift
+        if [[ "$#" -eq 0 ]]; then
+            echo "Error: At least one task number is required." >&2
+            exit 1
+        fi
+        for num in "$@"; do
+            if ! [[ "$num" =~ ^[0-9]+$ ]] || [[ "$num" -eq 0 ]]; then
+                echo "Error: Task number must be a positive integer." >&2
+                exit 1
+            fi
+            if ! task_exists "$num"; then
+                echo "Error: Task number $num not found." >&2
+                exit 1
+            fi
+        done
+        mark_tasks_later "$@"
+        exit 0
+        ;;
+    unlater)
+        shift
+        if [[ "$#" -eq 0 ]]; then
+            echo "Error: At least one task number is required." >&2
+            exit 1
+        fi
+        for num in "$@"; do
+            if ! [[ "$num" =~ ^[0-9]+$ ]] || [[ "$num" -eq 0 ]]; then
+                echo "Error: Task number must be a positive integer." >&2
+                exit 1
+            fi
+            if ! task_exists "$num"; then
+                echo "Error: Task number $num not found." >&2
+                exit 1
+            fi
+        done
+        restore_tasks_from_later "$@"
+        exit 0
+        ;;
     get-raw)
         get_raw_tasks
         exit 0
         ;;
     *)
         echo "Error: Invalid operation '$1'." >&2
-        echo "Available operations: add, delete, toggle, edit, delete-all, delete-completed, get-highest-priority, get-raw" >&2
+        echo "Available operations: add, delete, toggle, edit, delete-all, delete-completed, later, unlater, get-highest-priority, get-raw" >&2
         exit 1
         ;;
 esac
